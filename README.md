@@ -1,20 +1,28 @@
-# Eerkan Chartui
+# eerkan/chartui
 
-## How do I install packages?
+A [Homebrew](https://brew.sh) tap for [chartui](https://github.com/eerkan/chartui): live Binance
+USDT-M futures charts, indicators, order book, alerts, a backtester and paper trading, in the
+terminal.
 
-`brew install eerkan/chartui/<package>`
+## Install
 
-You can also run `brew tap eerkan/chartui` and then install by name.
-If a formula and a cask share a name, use `brew install --cask` to select the cask.
+```sh
+brew install eerkan/chartui/chartui
+```
 
-Or, in a `brew bundle` `Brewfile`:
+Homebrew taps this repository, trusts that one formula and builds the binary with `cargo`. The
+build needs the `rust` formula and what it depends on, so the first installation takes a while and
+needs about two gigabytes of disk space.
 
-```ruby
-tap "eerkan/chartui"
-brew "<formula>"
-cask "<cask>"
+To remove it:
+
+```sh
+brew uninstall chartui
 ```
 
 ## Documentation
+
+`chartui --help` lists the options; [the project's README](https://github.com/eerkan/chartui)
+describes the keys, the commands and the settings.
 
 `brew help`, `man brew` or check [Homebrew's documentation](https://docs.brew.sh).
