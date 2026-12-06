@@ -10,9 +10,9 @@ terminal.
 brew install eerkan/chartui/chartui
 ```
 
-Homebrew taps this repository, trusts that one formula and builds the binary with `cargo`. The
-build needs the `rust` formula and what it depends on, so the first installation takes a while and
-needs about two gigabytes of disk space.
+Homebrew taps this repository, trusts that one formula and pours a prebuilt bottle on macOS with
+Apple Silicon and on Linux. On an Intel Mac it builds the binary with `cargo` instead, which
+installs the `rust` formula and what it depends on.
 
 To remove it:
 

@@ -191,15 +191,19 @@ jobs:
         env:
           GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
           GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
+        env:
+          TAP_REPOSITORY: ${{ github.repository }}
         run: |
-          tap="$(brew --repository)"
+          # `brew --repository` alone names the Homebrew repository; the tap is cloned inside it.
+          tap="$(brew --repository "$TAP_REPOSITORY")"
           subject="$(git -C "$tap" log -1 --pretty=%s)"
+          echo "tap: $tap; last commit: $subject"
           if [[ "$subject" == *"bottle."* ]]; then
             git -C "$tap" -c "user.name=$GIT_COMMITTER_NAME" -c "user.email=$GIT_COMMITTER_EMAIL" \
               commit --amend --quiet --message="$subject [skip ci]"
-            git -C "$tap" log -1 --oneline
+            git -C "$tap" log -1 --pretty=%s
           else
-            echo "The last commit is not a bottle commit, so it is left as it is: $subject"
+            echo "The last commit is not a bottle commit, so it is left as it is."
           fi
 
       - name: Push the bottle commit
