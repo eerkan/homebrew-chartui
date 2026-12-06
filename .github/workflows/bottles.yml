@@ -191,7 +191,6 @@ jobs:
         env:
           GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
           GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
-        env:
           TAP_REPOSITORY: ${{ github.repository }}
         run: |
           # `brew --repository` alone names the Homebrew repository; the tap is cloned inside it.
