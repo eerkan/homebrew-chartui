@@ -1,0 +1,208 @@
+# Builds bottles for every formula of this tap that has none and publishes them
+# to a GitHub release of the tap, so that users pour a ready binary instead of
+# building from source. The bottles are built on the platforms homebrew-core
+# bottles for. The workflow runs when a formula changes on the default branch
+# and by hand from the Actions tab. `brew pr-upload` writes the bottle block
+# into the formula, uploads the bottles and commits; the commit is pushed with
+# "[skip ci]" and skipped by the first job as well, so nothing starts twice.
+name: Bottles
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/bottles.yml
+      - Formula/**
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: bottles-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+
+jobs:
+  check:
+    name: Which formulae need bottles?
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      formulae: ${{ steps.check.outputs.formulae }}
+    steps:
+      - name: Check out the tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: List the formulae without a bottle
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          # The commit that adds or updates a bottle changes a formula too: it must not build again.
+          if [[ "$EVENT_NAME" == push ]] &&
+             [[ "$HEAD_MESSAGE" =~ :\ (add|update)\ [^[:space:]]+\ bottle\. ]]; then
+            echo "formulae=" >> "$GITHUB_OUTPUT"
+            echo "The push adds or updates a bottle: nothing to build."
+            exit 0
+          fi
+          formulae=''
+          for formula in Formula/*.rb; do
+            [[ -f "$formula" ]] || continue
+            if ! grep -q '^  bottle do$' "$formula"; then
+              formulae="${formulae:+$formulae,}$(basename "$formula" .rb)"
+            fi
+          done
+          echo "formulae=$formulae" >> "$GITHUB_OUTPUT"
+          echo "Formulae without a bottle: ${formulae:-none}"
+
+  build:
+    name: Build on ${{ matrix.name }}
+    needs: check
+    if: needs.check.outputs.formulae != ''
+    runs-on: ${{ matrix.os }}
+    container: ${{ fromJSON(toJSON(matrix.container)) }} # zizmor: ignore[unpinned-images]
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS 27 (Apple Silicon)
+            key: macos-27
+            os: xcode-27
+          - name: macOS 26 (Apple Silicon)
+            key: macos-26
+            os: macos-26
+          - name: macOS 15 (Apple Silicon)
+            key: macos-15
+            os: macos-15
+          - name: Linux (x86_64)
+            key: linux-x86_64
+            os: ubuntu-latest
+            container:
+              image: ghcr.io/homebrew/brew:main
+              options: --privileged
+          - name: Linux (arm64)
+            key: linux-arm64
+            os: ubuntu-24.04-arm
+            container:
+              image: ghcr.io/homebrew/brew:main
+              options: --privileged
+    steps:
+      - name: Set up Homebrew
+        id: set-up-homebrew
+        uses: Homebrew/actions/setup-homebrew@b4c226ae32acab42c7c2c0745ad224a1e9958022 # 2026.11.30.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache Homebrew Bundler RubyGems
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.set-up-homebrew.outputs.gems-path }}
+          key: ${{ matrix.key }}-rubygems-${{ steps.set-up-homebrew.outputs.gems-hash }}
+          restore-keys: ${{ matrix.key }}-rubygems-
+
+      - run: brew test-bot --only-cleanup-before
+
+      - run: brew test-bot --only-setup
+
+      - name: Build the bottles
+        env:
+          FORMULAE: ${{ needs.check.outputs.formulae }}
+        run: brew test-bot --only-formulae --testing-formulae="$FORMULAE" 2>&1 | tee build.log
+
+      - name: Show the build log
+        if: failure()
+        run: |
+          # Job logs need a token to download; annotations can be read without one.
+          show_log() {
+            local file="$1"
+            [[ -f "$file" ]] || return 0
+            # The lines that name an error, and the end of the log.
+            grep -nE '(^|[^A-Za-z])(Error|ERROR|error|FAILED|failed|Exception)([^A-Za-z]|$)' "$file" \
+              | head -n 40 | paste -s -d '|' - | fold -s -w 3000 | head -n 10 | while read -r line; do
+                echo "::notice title=errors named in $file::$line"
+              done
+            tail -c 40000 "$file" | paste -s -d '|' - | fold -s -w 3000 | tail -n 10 | while read -r line; do
+              echo "::error title=end of $file::$line"
+            done
+          }
+          show_log build.log
+
+      - name: Upload bottles as artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bottles_${{ matrix.key }}
+          path: '*.bottle.*'
+          if-no-files-found: error
+
+  publish:
+    name: Write the bottle block and publish the bottles
+    needs: [check, build]
+    if: needs.check.outputs.formulae != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Set up Homebrew
+        uses: Homebrew/actions/setup-homebrew@b4c226ae32acab42c7c2c0745ad224a1e9958022 # 2026.11.30.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up git
+        id: git_setup
+        uses: Homebrew/actions/git-user-config@b4c226ae32acab42c7c2c0745ad224a1e9958022 # 2026.11.30.1
+
+      - name: Download the bottles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bottles_*
+          path: bottles
+          merge-multiple: true
+
+      - name: Publish the bottles
+        working-directory: bottles
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
+          HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
+        run: |
+          ls -la
+          brew pr-upload --verbose 2>&1 | tee ../publish.log
+
+      - name: Show the publish log
+        if: failure()
+        run: |
+          if [[ -f publish.log ]]; then
+            tail -c 40000 publish.log | paste -s -d '|' - | fold -s -w 3000 | tail -n 10 | while read -r line; do
+              echo "::error title=end of publish.log::$line"
+            done
+          fi
+
+      - name: Keep the bottle commit from starting this workflow again
+        env:
+          GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
+          GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
+        run: |
+          tap="$(brew --repository)"
+          subject="$(git -C "$tap" log -1 --pretty=%s)"
+          if [[ "$subject" == *"bottle."* ]]; then
+            git -C "$tap" -c "user.name=$GIT_COMMITTER_NAME" -c "user.email=$GIT_COMMITTER_EMAIL" \
+              commit --amend --quiet --message="$subject [skip ci]"
+            git -C "$tap" log -1 --oneline
+          else
+            echo "The last commit is not a bottle commit, so it is left as it is: $subject"
+          fi
+
+      - name: Push the bottle commit
+        uses: Homebrew/actions/git-try-push@b4c226ae32acab42c7c2c0745ad224a1e9958022 # 2026.11.30.1
+        with:
+          branch: main
